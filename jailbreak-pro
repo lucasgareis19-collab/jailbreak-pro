@@ -1,0 +1,1546 @@
+--[[
+╔═══════════════════════════════════════════════════════════════════════════╗
+║                                                                           ║
+║    🚓 JAILBREAK ULTIMATE - PROFESSIONAL EDITION V4.1 FIXED              ║
+║    ════════════════════════════════════════════════════                  ║
+║                                                                           ║
+║    ✓ ESP Mejorado (Ve a TODOS los jugadores)                           ║
+║    ✓ Auto-Arrest FUNCIONANDO con Auto-Equip Esposas                    ║
+║    ✓ Aimbot Corregido                                                   ║
+║    ✓ WalkSpeed Arreglado                                                ║
+║    ✓ Fly Sin Límite de Velocidad                                       ║
+║                                                                           ║
+╚═══════════════════════════════════════════════════════════════════════════╝
+]]--
+
+-- ═══════════════════════════════════════════════════════════
+--                    SERVICIOS Y VARIABLES
+-- ═══════════════════════════════════════════════════════════
+
+local Players = game:GetService("Players")
+local Workspace = game:GetService("Workspace")
+local RunService = game:GetService("RunService")
+local TweenService = game:GetService("TweenService")
+local UserInputService = game:GetService("UserInputService")
+local Lighting = game:GetService("Lighting")
+
+local Player = Players.LocalPlayer
+local Mouse = Player:GetMouse()
+
+local Character, HumanoidRootPart, Humanoid
+local function UpdateCharacter()
+    Character = Player.Character or Player.CharacterAdded:Wait()
+    HumanoidRootPart = Character:WaitForChild("HumanoidRootPart", 10)
+    Humanoid = Character:WaitForChild("Humanoid", 10)
+end
+
+-- ═══════════════════════════════════════════════════════════
+--                    CONFIGURACIÓN
+-- ═══════════════════════════════════════════════════════════
+
+local Config = {
+    -- ESP Settings
+    ESP = {
+        Enabled = false,
+        TeamCheck = false,  -- CAMBIADO A FALSE para ver a TODOS
+        ShowNames = true,
+        ShowHealth = true,
+        ShowDistance = true,
+        ShowBoxes = true,
+        ShowTracers = false,
+        MaxDistance = 2000,  -- Aumentado para ver más lejos
+        UseRainbow = false
+    },
+    
+    -- Auto-Arrest Settings
+    AutoArrest = {
+        Enabled = false,
+        TrackingMode = true,
+        ArrestDistance = 12,
+        MaxDistance = 100,
+        TeleportSpeed = 0.15,
+        PrioritizePrisoners = true,
+        Cooldown = 3,
+        AutoEquipHandcuffs = true  -- NUEVO: Auto-equipar esposas
+    },
+    
+    -- Aimbot Settings
+    Aimbot = {
+        Enabled = false,
+        FOV = 120,
+        MaxDistance = 200,
+        Prediction = true,
+        PredictionStrength = 0.12,
+        Smoothness = 0.18,
+        VisibilityCheck = false,  -- Desactivado por defecto
+        TargetPart = "Head",
+        TeamCheck = false  -- CAMBIADO para apuntar a todos
+    },
+    
+    -- Fly Settings
+    Fly = {
+        Enabled = false,
+        Speed = 150
+    },
+    
+    -- Misc Settings
+    Misc = {
+        InfiniteJump = false,
+        WalkSpeed = false,
+        WalkSpeedValue = 16,
+        JumpPower = false,
+        JumpPowerValue = 50,
+        AntiRagdoll = false
+    }
+}
+
+-- ═══════════════════════════════════════════════════════════
+--                    UTILIDADES
+-- ═══════════════════════════════════════════════════════════
+
+local Utilities = {}
+
+function Utilities:Notify(title, text, duration)
+    duration = duration or 3
+    pcall(function()
+        game.StarterGui:SetCore("SendNotification", {
+            Title = title or "Jailbreak Pro";
+            Text = text;
+            Duration = duration;
+        })
+    end)
+end
+
+function Utilities:GetDistance(pos1, pos2)
+    return (pos1 - pos2).Magnitude
+end
+
+-- ═══════════════════════════════════════════════════════════
+--                    DETECCIÓN DE EQUIPOS
+-- ═══════════════════════════════════════════════════════════
+
+local Teams = {}
+
+Teams.Colors = {
+    Police = {Color = Color3.fromRGB(0, 150, 255), Icon = "👮"},
+    Criminal = {Color = Color3.fromRGB(255, 50, 50), Icon = "🔴"},
+    Prisoner = {Color = Color3.fromRGB(255, 150, 0), Icon = "🟠"}
+}
+
+function Teams:GetPlayerTeam(player)
+    player = player or Player
+    
+    if not player or not player.Team then
+        return "Unknown", Color3.fromRGB(150, 150, 150), "❓"
+    end
+    
+    local teamName = player.Team.Name:lower()
+    
+    if teamName:find("police") or teamName:find("cop") or teamName:find("guard") then
+        return "Police", Teams.Colors.Police.Color, Teams.Colors.Police.Icon
+    end
+    
+    if teamName:find("criminal") or teamName:find("crim") then
+        return "Criminal", Teams.Colors.Criminal.Color, Teams.Colors.Criminal.Icon
+    end
+    
+    if teamName:find("prisoner") or teamName:find("inmate") or teamName:find("jail") then
+        return "Prisoner", Teams.Colors.Prisoner.Color, Teams.Colors.Prisoner.Icon
+    end
+    
+    return "Unknown", Color3.fromRGB(150, 150, 150), "❓"
+end
+
+function Teams:IsPolice(player)
+    player = player or Player
+    local team = self:GetPlayerTeam(player)
+    return team == "Police"
+end
+
+function Teams:IsCriminal(player)
+    local team = self:GetPlayerTeam(player)
+    return team == "Criminal" or team == "Prisoner"
+end
+
+-- ═══════════════════════════════════════════════════════════
+--                ESP MEJORADO CON HIGHLIGHT (FUNCIONA SIEMPRE)
+-- ═══════════════════════════════════════════════════════════
+
+local ESP = {}
+ESP.Objects = {}
+ESP.Enabled = false
+
+function ESP:AddPlayer(player)
+    if player == Player then return end
+    if self.Objects[player] then return end
+    
+    local espData = {
+        Player = player,
+        Highlight = nil,
+        BillboardGui = nil,
+        UpdateConnection = nil
+    }
+    
+    self.Objects[player] = espData
+    
+    -- Update loop
+    espData.UpdateConnection = RunService.RenderStepped:Connect(function()
+        self:UpdatePlayer(player)
+    end)
+end
+
+function ESP:UpdatePlayer(player)
+    if not self.Enabled or not Config.ESP.Enabled then 
+        self:HidePlayer(player)
+        return 
+    end
+    
+    local espData = self.Objects[player]
+    if not espData then return end
+    
+    local character = player.Character
+    if not character then
+        self:HidePlayer(player)
+        return
+    end
+    
+    local hrp = character:FindFirstChild("HumanoidRootPart")
+    local head = character:FindFirstChild("Head")
+    local humanoid = character:FindFirstChild("Humanoid")
+    
+    if not hrp or not head or not humanoid or humanoid.Health <= 0 then
+        self:HidePlayer(player)
+        return
+    end
+    
+    -- Check distance
+    if HumanoidRootPart then
+        local distance = Utilities:GetDistance(HumanoidRootPart.Position, hrp.Position)
+        if distance > Config.ESP.MaxDistance then
+            self:HidePlayer(player)
+            return
+        end
+    end
+    
+    -- Obtener color del equipo
+    local teamName, teamColor, teamIcon = Teams:GetPlayerTeam(player)
+    
+    -- Rainbow mode
+    if Config.ESP.UseRainbow then
+        local hue = (tick() % 5) / 5
+        teamColor = Color3.fromHSV(hue, 1, 1)
+    end
+    
+    -- Crear/Actualizar Highlight
+    if Config.ESP.ShowBoxes then
+        if not espData.Highlight or not espData.Highlight.Parent then
+            espData.Highlight = Instance.new("Highlight")
+            espData.Highlight.Parent = character
+            espData.Highlight.FillTransparency = 0.5
+            espData.Highlight.OutlineTransparency = 0
+        end
+        
+        espData.Highlight.FillColor = teamColor
+        espData.Highlight.OutlineColor = Color3.fromRGB(255, 255, 255)
+        espData.Highlight.Enabled = true
+    elseif espData.Highlight then
+        espData.Highlight.Enabled = false
+    end
+    
+    -- Crear/Actualizar Billboard
+    if not espData.BillboardGui or not espData.BillboardGui.Parent then
+        espData.BillboardGui = Instance.new("BillboardGui")
+        espData.BillboardGui.Parent = head
+        espData.BillboardGui.Size = UDim2.new(0, 200, 0, 100)
+        espData.BillboardGui.StudsOffset = Vector3.new(0, 3, 0)
+        espData.BillboardGui.AlwaysOnTop = true
+        espData.BillboardGui.MaxDistance = math.huge
+        
+        -- Name Label
+        local nameLabel = Instance.new("TextLabel")
+        nameLabel.Name = "NameLabel"
+        nameLabel.Parent = espData.BillboardGui
+        nameLabel.Size = UDim2.new(1, 0, 0.3, 0)
+        nameLabel.BackgroundTransparency = 1
+        nameLabel.Font = Enum.Font.GothamBold
+        nameLabel.TextColor3 = Color3.new(1, 1, 1)
+        nameLabel.TextSize = 16
+        nameLabel.TextStrokeTransparency = 0.4
+        nameLabel.TextStrokeColor3 = Color3.new(0, 0, 0)
+        
+        -- Team Label
+        local teamLabel = Instance.new("TextLabel")
+        teamLabel.Name = "TeamLabel"
+        teamLabel.Parent = espData.BillboardGui
+        teamLabel.Position = UDim2.new(0, 0, 0.3, 0)
+        teamLabel.Size = UDim2.new(1, 0, 0.25, 0)
+        teamLabel.BackgroundTransparency = 1
+        teamLabel.Font = Enum.Font.Gotham
+        teamLabel.TextSize = 14
+        teamLabel.TextStrokeTransparency = 0.4
+        
+        -- Health Label
+        local healthLabel = Instance.new("TextLabel")
+        healthLabel.Name = "HealthLabel"
+        healthLabel.Parent = espData.BillboardGui
+        healthLabel.Position = UDim2.new(0, 0, 0.55, 0)
+        healthLabel.Size = UDim2.new(1, 0, 0.2, 0)
+        healthLabel.BackgroundTransparency = 1
+        healthLabel.Font = Enum.Font.GothamBold
+        healthLabel.TextSize = 13
+        healthLabel.TextStrokeTransparency = 0.4
+        
+        -- Distance Label
+        local distLabel = Instance.new("TextLabel")
+        distLabel.Name = "DistLabel"
+        distLabel.Parent = espData.BillboardGui
+        distLabel.Position = UDim2.new(0, 0, 0.75, 0)
+        distLabel.Size = UDim2.new(1, 0, 0.25, 0)
+        distLabel.BackgroundTransparency = 1
+        distLabel.Font = Enum.Font.Gotham
+        distLabel.TextColor3 = Color3.fromRGB(100, 255, 150)
+        distLabel.TextSize = 13
+        distLabel.TextStrokeTransparency = 0.4
+    end
+    
+    -- Actualizar labels
+    if espData.BillboardGui then
+        local nameLabel = espData.BillboardGui:FindFirstChild("NameLabel")
+        local teamLabel = espData.BillboardGui:FindFirstChild("TeamLabel")
+        local healthLabel = espData.BillboardGui:FindFirstChild("HealthLabel")
+        local distLabel = espData.BillboardGui:FindFirstChild("DistLabel")
+        
+        if Config.ESP.ShowNames and nameLabel then
+            nameLabel.Text = player.Name
+            nameLabel.TextColor3 = teamColor
+            nameLabel.Visible = true
+        elseif nameLabel then
+            nameLabel.Visible = false
+        end
+        
+        if teamLabel then
+            teamLabel.Text = teamIcon .. " " .. teamName
+            teamLabel.TextColor3 = teamColor
+            teamLabel.Visible = true
+        end
+        
+        if Config.ESP.ShowHealth and healthLabel then
+            local health = math.floor(humanoid.Health)
+            local maxHealth = math.floor(humanoid.MaxHealth)
+            local healthPercent = health / maxHealth
+            
+            healthLabel.Text = "❤️ " .. health .. "/" .. maxHealth
+            
+            if healthPercent > 0.7 then
+                healthLabel.TextColor3 = Color3.new(0, 1, 0)
+            elseif healthPercent > 0.3 then
+                healthLabel.TextColor3 = Color3.new(1, 1, 0)
+            else
+                healthLabel.TextColor3 = Color3.new(1, 0, 0)
+            end
+            healthLabel.Visible = true
+        elseif healthLabel then
+            healthLabel.Visible = false
+        end
+        
+        if Config.ESP.ShowDistance and distLabel and HumanoidRootPart then
+            local distance = Utilities:GetDistance(HumanoidRootPart.Position, hrp.Position)
+            distLabel.Text = "📍 " .. math.floor(distance) .. "m"
+            distLabel.Visible = true
+        elseif distLabel then
+            distLabel.Visible = false
+        end
+    end
+end
+
+function ESP:HidePlayer(player)
+    local espData = self.Objects[player]
+    if not espData then return end
+    
+    if espData.Highlight then
+        espData.Highlight.Enabled = false
+    end
+    
+    if espData.BillboardGui then
+        espData.BillboardGui.Enabled = false
+    end
+end
+
+function ESP:RemovePlayer(player)
+    local espData = self.Objects[player]
+    if not espData then return end
+    
+    if espData.UpdateConnection then
+        espData.UpdateConnection:Disconnect()
+    end
+    
+    if espData.Highlight then
+        espData.Highlight:Destroy()
+    end
+    
+    if espData.BillboardGui then
+        espData.BillboardGui:Destroy()
+    end
+    
+    self.Objects[player] = nil
+end
+
+function ESP:Toggle(state)
+    self.Enabled = state
+    Config.ESP.Enabled = state
+    
+    if state then
+        for _, player in ipairs(Players:GetPlayers()) do
+            self:AddPlayer(player)
+        end
+    else
+        for player, _ in pairs(self.Objects) do
+            self:HidePlayer(player)
+        end
+    end
+end
+
+-- ═══════════════════════════════════════════════════════════
+--                AUTO-ARREST CORREGIDO CON AUTO-EQUIP
+-- ═══════════════════════════════════════════════════════════
+
+local AutoArrest = {}
+AutoArrest.Enabled = false
+AutoArrest.CurrentTarget = nil
+AutoArrest.Cooldowns = {}
+AutoArrest.UpdateConnection = nil
+
+function AutoArrest:GetHandcuffs()
+    -- Buscar en backpack
+    for _, tool in pairs(Player.Backpack:GetChildren()) do
+        if tool:IsA("Tool") and (tool.Name:lower():find("cuff") or tool.Name:lower():find("arrest")) then
+            return tool
+        end
+    end
+    
+    -- Buscar en character
+    if Character then
+        for _, tool in pairs(Character:GetChildren()) do
+            if tool:IsA("Tool") and (tool.Name:lower():find("cuff") or tool.Name:lower():find("arrest")) then
+                return tool
+            end
+        end
+    end
+    
+    return nil
+end
+
+function AutoArrest:EquipHandcuffs()
+    local handcuffs = self:GetHandcuffs()
+    
+    if handcuffs then
+        if handcuffs.Parent == Player.Backpack then
+            Humanoid:EquipTool(handcuffs)
+            task.wait(0.2)
+            return true
+        elseif handcuffs.Parent == Character then
+            return true -- Ya equipadas
+        end
+    end
+    
+    -- Intentar presionar tecla 2
+    pcall(function()
+        local VirtualInputManager = game:GetService("VirtualInputManager")
+        VirtualInputManager:SendKeyEvent(true, Enum.KeyCode.Two, false, game)
+        task.wait(0.1)
+        VirtualInputManager:SendKeyEvent(false, Enum.KeyCode.Two, false, game)
+        task.wait(0.3)
+    end)
+    
+    return self:GetHandcuffs() ~= nil
+end
+
+function AutoArrest:GetBestTarget()
+    if not HumanoidRootPart then return nil end
+    if not Teams:IsPolice() then return nil end
+    
+    local bestTarget = nil
+    local bestScore = -math.huge
+    
+    for _, player in ipairs(Players:GetPlayers()) do
+        if player ~= Player and Teams:IsCriminal(player) and player.Character then
+            local targetHRP = player.Character:FindFirstChild("HumanoidRootPart")
+            local targetHum = player.Character:FindFirstChild("Humanoid")
+            
+            if targetHRP and targetHum and targetHum.Health > 0 then
+                if self.Cooldowns[player.UserId] and tick() - self.Cooldowns[player.UserId] < Config.AutoArrest.Cooldown then
+                    continue
+                end
+                
+                local distance = Utilities:GetDistance(HumanoidRootPart.Position, targetHRP.Position)
+                
+                if distance <= Config.AutoArrest.MaxDistance then
+                    local score = 0
+                    
+                    if Config.AutoArrest.PrioritizePrisoners and Teams:GetPlayerTeam(player) == "Prisoner" then
+                        score = score + 1000
+                    end
+                    
+                    score = score + (Config.AutoArrest.MaxDistance - distance)
+                    
+                    local healthPercent = targetHum.Health / targetHum.MaxHealth
+                    score = score + ((1 - healthPercent) * 50)
+                    
+                    if score > bestScore then
+                        bestScore = score
+                        bestTarget = player
+                    end
+                end
+            end
+        end
+    end
+    
+    return bestTarget
+end
+
+function AutoArrest:TeleportToTarget(target)
+    if not target or not target.Character then return false end
+    if not HumanoidRootPart then return false end
+    
+    local targetHRP = target.Character:FindFirstChild("HumanoidRootPart")
+    if not targetHRP then return false end
+    
+    local distance = Utilities:GetDistance(HumanoidRootPart.Position, targetHRP.Position)
+    
+    if distance <= Config.AutoArrest.ArrestDistance then
+        return true
+    end
+    
+    if distance > Config.AutoArrest.MaxDistance then
+        return false
+    end
+    
+    -- Calcular posición detrás del target
+    local targetCFrame = targetHRP.CFrame
+    local behindOffset = targetCFrame.LookVector * -Config.AutoArrest.ArrestDistance
+    local targetPos = targetCFrame.Position + behindOffset
+    
+    -- Teleport suave
+    local currentPos = HumanoidRootPart.Position
+    local alpha = Config.AutoArrest.TeleportSpeed
+    local newPos = currentPos:Lerp(targetPos, alpha)
+    
+    newPos = Vector3.new(newPos.X, targetPos.Y, newPos.Z)
+    
+    HumanoidRootPart.CFrame = CFrame.new(newPos, targetHRP.Position)
+    
+    return distance <= Config.AutoArrest.ArrestDistance * 1.5
+end
+
+function AutoArrest:ArrestTarget(target)
+    if not target or not target.Character then return end
+    
+    pcall(function()
+        local targetHRP = target.Character:FindFirstChild("HumanoidRootPart")
+        if not targetHRP then return end
+        
+        -- EQUIPAR ESPOSAS PRIMERO
+        if Config.AutoArrest.AutoEquipHandcuffs then
+            local equipped = self:EquipHandcuffs()
+            if not equipped then
+                Utilities:Notify("⚠️ Auto-Arrest", "No se encontraron esposas", 2)
+                return
+            end
+        end
+        
+        -- Posicionar perfectamente
+        local behindPos = targetHRP.CFrame * CFrame.new(0, 0, 2.5)
+        HumanoidRootPart.CFrame = behindPos
+        
+        task.wait(0.15)
+        
+        -- CLICK IZQUIERDO (método más confiable que presionar E)
+        local VirtualInputManager = game:GetService("VirtualInputManager")
+        
+        -- Método 1: Click del mouse
+        pcall(function()
+            mouse1press()
+            task.wait(2.5)
+            mouse1release()
+        end)
+        
+        -- Método 2: Key E (backup)
+        pcall(function()
+            VirtualInputManager:SendKeyEvent(true, Enum.KeyCode.E, false, game)
+            task.wait(2.5)
+            VirtualInputManager:SendKeyEvent(false, Enum.KeyCode.E, false, game)
+        end)
+        
+        self.Cooldowns[target.UserId] = tick()
+        
+        Utilities:Notify("🚔 Arrestado", target.Name, 2)
+    end)
+end
+
+function AutoArrest:Update()
+    if not self.Enabled or not Config.AutoArrest.Enabled then return end
+    if not Teams:IsPolice() then
+        self:Stop()
+        Utilities:Notify("⚠️ Auto-Arrest", "Debes ser Police", 3)
+        return
+    end
+    
+    if not self.CurrentTarget or not self.CurrentTarget.Character then
+        self.CurrentTarget = self:GetBestTarget()
+        if self.CurrentTarget then
+            Utilities:Notify("🎯 Target", self.CurrentTarget.Name, 2)
+        end
+        return
+    end
+    
+    local targetHum = self.CurrentTarget.Character:FindFirstChild("Humanoid")
+    if not targetHum or targetHum.Health <= 0 then
+        self.CurrentTarget = nil
+        return
+    end
+    
+    local inRange = self:TeleportToTarget(self.CurrentTarget)
+    
+    if inRange then
+        self:ArrestTarget(self.CurrentTarget)
+        self.CurrentTarget = nil
+    end
+end
+
+function AutoArrest:Start()
+    if self.Enabled then return end
+    
+    if not Teams:IsPolice() then
+        Utilities:Notify("⚠️ Auto-Arrest", "Debes ser Police", 3)
+        return
+    end
+    
+    self.Enabled = true
+    Config.AutoArrest.Enabled = true
+    
+    Utilities:Notify("✅ Auto-Arrest", "Sistema iniciado", 3)
+    
+    self.UpdateConnection = RunService.Heartbeat:Connect(function()
+        self:Update()
+        task.wait(0.05)
+    end)
+end
+
+function AutoArrest:Stop()
+    self.Enabled = false
+    Config.AutoArrest.Enabled = false
+    self.CurrentTarget = nil
+    
+    if self.UpdateConnection then
+        self.UpdateConnection:Disconnect()
+        self.UpdateConnection = nil
+    end
+end
+
+-- ═══════════════════════════════════════════════════════════
+--                    AIMBOT CORREGIDO
+-- ═══════════════════════════════════════════════════════════
+
+local Aimbot = {}
+Aimbot.Enabled = false
+Aimbot.CurrentTarget = nil
+Aimbot.UpdateConnection = nil
+
+function Aimbot:GetTarget()
+    if not HumanoidRootPart then return nil end
+    
+    local camera = Workspace.CurrentCamera
+    local mousePos = UserInputService:GetMouseLocation()
+    
+    local closestTarget = nil
+    local closestDistance = Config.Aimbot.FOV
+    
+    for _, player in ipairs(Players:GetPlayers()) do
+        if player ~= Player and player.Character then
+            local targetPart = player.Character:FindFirstChild(Config.Aimbot.TargetPart)
+            local targetHum = player.Character:FindFirstChild("Humanoid")
+            
+            if targetPart and targetHum and targetHum.Health > 0 then
+                local distance = Utilities:GetDistance(HumanoidRootPart.Position, targetPart.Position)
+                
+                if distance <= Config.Aimbot.MaxDistance then
+                    local screenPos, onScreen = camera:WorldToViewportPoint(targetPart.Position)
+                    
+                    if onScreen then
+                        local screenDistance = (Vector2.new(screenPos.X, screenPos.Y) - mousePos).Magnitude
+                        
+                        if screenDistance < closestDistance then
+                            closestDistance = screenDistance
+                            closestTarget = player
+                        end
+                    end
+                end
+            end
+        end
+    end
+    
+    return closestTarget
+end
+
+function Aimbot:PredictPosition(target)
+    if not target or not target.Character then return nil end
+    
+    local targetPart = target.Character:FindFirstChild(Config.Aimbot.TargetPart)
+    if not targetPart then return nil end
+    
+    if Config.Aimbot.Prediction and targetPart.AssemblyVelocity then
+        local velocity = targetPart.AssemblyVelocity
+        local distance = Utilities:GetDistance(HumanoidRootPart.Position, targetPart.Position)
+        local travelTime = distance / 500
+        
+        return targetPart.Position + (velocity * travelTime * Config.Aimbot.PredictionStrength)
+    else
+        return targetPart.Position
+    end
+end
+
+function Aimbot:Update()
+    if not Config.Aimbot.Enabled then return end
+    if not HumanoidRootPart then return end
+    
+    local target = self:GetTarget()
+    
+    if target then
+        self.CurrentTarget = target
+        local predictedPos = self:PredictPosition(target)
+        
+        if predictedPos then
+            local camera = Workspace.CurrentCamera
+            local currentCFrame = camera.CFrame
+            local targetCFrame = CFrame.new(camera.CFrame.Position, predictedPos)
+            
+            camera.CFrame = currentCFrame:Lerp(targetCFrame, Config.Aimbot.Smoothness)
+        end
+    else
+        self.CurrentTarget = nil
+    end
+end
+
+function Aimbot:Toggle(state)
+    self.Enabled = state
+    Config.Aimbot.Enabled = state
+    
+    if state then
+        if not self.UpdateConnection then
+            self.UpdateConnection = RunService.RenderStepped:Connect(function()
+                self:Update()
+            end)
+        end
+        Utilities:Notify("✅ Aimbot", "Activado", 2)
+    else
+        if self.UpdateConnection then
+            self.UpdateConnection:Disconnect()
+            self.UpdateConnection = nil
+        end
+        self.CurrentTarget = nil
+        Utilities:Notify("❌ Aimbot", "Desactivado", 2)
+    end
+end
+
+-- ═══════════════════════════════════════════════════════════
+--                    FLY SIN LÍMITE
+-- ═══════════════════════════════════════════════════════════
+
+local Fly = {}
+Fly.Enabled = false
+Fly.Connection = nil
+Fly.BodyVelocity = nil
+Fly.BodyGyro = nil
+
+function Fly:Start()
+    if self.Enabled then return end
+    if not HumanoidRootPart then
+        Utilities:Notify("⚠️ Fly", "Error: No character", 2)
+        return
+    end
+    
+    self:Stop()
+    self.Enabled = true
+    
+    self.BodyVelocity = Instance.new("BodyVelocity")
+    self.BodyVelocity.MaxForce = Vector3.new(9e9, 9e9, 9e9)  -- Fuerza máxima
+    self.BodyVelocity.Velocity = Vector3.new(0, 0, 0)
+    self.BodyVelocity.Parent = HumanoidRootPart
+    
+    self.BodyGyro = Instance.new("BodyGyro")
+    self.BodyGyro.MaxTorque = Vector3.new(9e9, 9e9, 9e9)  -- Torque máximo
+    self.BodyGyro.P = 9000
+    self.BodyGyro.Parent = HumanoidRootPart
+    
+    local speed = 0
+    local ctrl = {F = 0, B = 0, L = 0, R = 0, U = 0, D = 0}
+    
+    self.Connection = RunService.Heartbeat:Connect(function()
+        if not self.Enabled or not Config.Fly.Enabled or not HumanoidRootPart then
+            self:Stop()
+            return
+        end
+        
+        pcall(function()
+            Humanoid.PlatformStand = true
+            
+            ctrl.F = UserInputService:IsKeyDown(Enum.KeyCode.W) and 1 or 0
+            ctrl.B = UserInputService:IsKeyDown(Enum.KeyCode.S) and 1 or 0
+            ctrl.L = UserInputService:IsKeyDown(Enum.KeyCode.A) and 1 or 0
+            ctrl.R = UserInputService:IsKeyDown(Enum.KeyCode.D) and 1 or 0
+            ctrl.U = UserInputService:IsKeyDown(Enum.KeyCode.Space) and 1 or 0
+            ctrl.D = UserInputService:IsKeyDown(Enum.KeyCode.LeftShift) and 1 or 0
+            
+            local moveDirection = Vector3.new(
+                ctrl.R - ctrl.L,
+                ctrl.U - ctrl.D,
+                ctrl.B - ctrl.F
+            )
+            
+            if moveDirection.Magnitude > 0 then
+                speed = Config.Fly.Speed  -- Velocidad directa sin límite
+            else
+                speed = 0
+            end
+            
+            local camera = Workspace.CurrentCamera
+            local lookVector = camera.CFrame.LookVector
+            local rightVector = camera.CFrame.RightVector
+            
+            local velocity = (lookVector * (ctrl.F - ctrl.B)) + 
+                            (rightVector * (ctrl.R - ctrl.L)) + 
+                            (Vector3.new(0, 1, 0) * (ctrl.U - ctrl.D))
+            
+            self.BodyVelocity.Velocity = velocity * speed
+            self.BodyGyro.CFrame = camera.CFrame
+        end)
+    end)
+    
+    Utilities:Notify("✅ Fly", "Activado", 2)
+end
+
+function Fly:Stop()
+    self.Enabled = false
+    
+    if self.Connection then
+        self.Connection:Disconnect()
+        self.Connection = nil
+    end
+    
+    if self.BodyVelocity then
+        self.BodyVelocity:Destroy()
+        self.BodyVelocity = nil
+    end
+    
+    if self.BodyGyro then
+        self.BodyGyro:Destroy()
+        self.BodyGyro = nil
+    end
+    
+    if Humanoid then
+        Humanoid.PlatformStand = false
+    end
+end
+
+-- ═══════════════════════════════════════════════════════════
+--                WALKSPEED CORREGIDO
+-- ═══════════════════════════════════════════════════════════
+
+local WalkSpeedLoop = nil
+
+local function UpdateWalkSpeed()
+    if Config.Misc.WalkSpeed and Humanoid then
+        Humanoid.WalkSpeed = Config.Misc.WalkSpeedValue
+    end
+end
+
+local function StartWalkSpeedLoop()
+    if WalkSpeedLoop then
+        WalkSpeedLoop:Disconnect()
+    end
+    
+    WalkSpeedLoop = RunService.Heartbeat:Connect(function()
+        if Config.Misc.WalkSpeed then
+            UpdateWalkSpeed()
+        end
+    end)
+end
+
+-- ═══════════════════════════════════════════════════════════
+--                JUMPPOWER CORREGIDO
+-- ═══════════════════════════════════════════════════════════
+
+local JumpPowerLoop = nil
+
+local function UpdateJumpPower()
+    if Config.Misc.JumpPower and Humanoid then
+        Humanoid.JumpPower = Config.Misc.JumpPowerValue
+    end
+end
+
+local function StartJumpPowerLoop()
+    if JumpPowerLoop then
+        JumpPowerLoop:Disconnect()
+    end
+    
+    JumpPowerLoop = RunService.Heartbeat:Connect(function()
+        if Config.Misc.JumpPower then
+            UpdateJumpPower()
+        end
+    end)
+end
+
+-- ═══════════════════════════════════════════════════════════
+--                    GUI PROFESIONAL
+-- ═══════════════════════════════════════════════════════════
+
+local GUI = {}
+
+function GUI:Create()
+    local Gui = Instance.new("ScreenGui")
+    Gui.Name = "JailbreakUltimateFixed"
+    Gui.Parent = game.CoreGui
+    Gui.ResetOnSpawn = false
+    Gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+    
+    local Main = Instance.new("Frame")
+    Main.Name = "Main"
+    Main.Parent = Gui
+    Main.Position = UDim2.new(0.5, -300, 0.5, -350)
+    Main.Size = UDim2.new(0, 600, 0, 700)
+    Main.BackgroundColor3 = Color3.fromRGB(20, 20, 25)
+    Main.BorderSizePixel = 0
+    Main.Active = true
+    Main.Draggable = true
+    Main.ClipsDescendants = true
+    
+    local MainCorner = Instance.new("UICorner")
+    MainCorner.CornerRadius = UDim.new(0, 20)
+    MainCorner.Parent = Main
+    
+    local MainStroke = Instance.new("UIStroke")
+    MainStroke.Color = Color3.fromRGB(100, 180, 255)
+    MainStroke.Thickness = 3
+    MainStroke.Transparency = 0.3
+    MainStroke.Parent = Main
+    
+    local TitleBar = Instance.new("Frame")
+    TitleBar.Name = "TitleBar"
+    TitleBar.Parent = Main
+    TitleBar.Size = UDim2.new(1, 0, 0, 90)
+    TitleBar.BackgroundColor3 = Color3.fromRGB(100, 180, 255)
+    TitleBar.BorderSizePixel = 0
+    
+    local TitleBarCorner = Instance.new("UICorner")
+    TitleBarCorner.CornerRadius = UDim.new(0, 20)
+    TitleBarCorner.Parent = TitleBar
+    
+    local TitleBarCover = Instance.new("Frame")
+    TitleBarCover.Parent = TitleBar
+    TitleBarCover.Position = UDim2.new(0, 0, 0.5, 0)
+    TitleBarCover.Size = UDim2.new(1, 0, 0.5, 0)
+    TitleBarCover.BackgroundColor3 = Color3.fromRGB(100, 180, 255)
+    TitleBarCover.BorderSizePixel = 0
+    
+    local Title = Instance.new("TextLabel")
+    Title.Name = "Title"
+    Title.Parent = TitleBar
+    Title.Position = UDim2.new(0, 25, 0, 15)
+    Title.Size = UDim2.new(0, 400, 0, 30)
+    Title.BackgroundTransparency = 1
+    Title.Font = Enum.Font.GothamBold
+    Title.Text = "🚓 JAILBREAK PRO V4.1 FIXED"
+    Title.TextColor3 = Color3.fromRGB(255, 255, 255)
+    Title.TextSize = 24
+    Title.TextXAlignment = Enum.TextXAlignment.Left
+    Title.TextStrokeTransparency = 0.5
+    
+    local Subtitle = Instance.new("TextLabel")
+    Subtitle.Name = "Subtitle"
+    Subtitle.Parent = TitleBar
+    Subtitle.Position = UDim2.new(0, 25, 0, 45)
+    Subtitle.Size = UDim2.new(0, 400, 0, 18)
+    Subtitle.BackgroundTransparency = 1
+    Subtitle.Font = Enum.Font.Gotham
+    Subtitle.Text = "Todas las funciones corregidas"
+    Subtitle.TextColor3 = Color3.fromRGB(255, 255, 255)
+    Subtitle.TextSize = 12
+    Subtitle.TextXAlignment = Enum.TextXAlignment.Left
+    Subtitle.TextTransparency = 0.3
+    
+    local TeamIndicator = Instance.new("Frame")
+    TeamIndicator.Name = "TeamIndicator"
+    TeamIndicator.Parent = TitleBar
+    TeamIndicator.Position = UDim2.new(0, 25, 0, 68)
+    TeamIndicator.Size = UDim2.new(0, 200, 0, 18)
+    TeamIndicator.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
+    TeamIndicator.BackgroundTransparency = 0.4
+    TeamIndicator.BorderSizePixel = 0
+    
+    local TeamCorner = Instance.new("UICorner")
+    TeamCorner.CornerRadius = UDim.new(0, 10)
+    TeamCorner.Parent = TeamIndicator
+    
+    local TeamLabel = Instance.new("TextLabel")
+    TeamLabel.Name = "TeamLabel"
+    TeamLabel.Parent = TeamIndicator
+    TeamLabel.Size = UDim2.new(1, -10, 1, 0)
+    TeamLabel.Position = UDim2.new(0, 8, 0, 0)
+    TeamLabel.BackgroundTransparency = 1
+    TeamLabel.Font = Enum.Font.GothamBold
+    TeamLabel.Text = "❓ UNKNOWN"
+    TeamLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
+    TeamLabel.TextSize = 11
+    TeamLabel.TextXAlignment = Enum.TextXAlignment.Left
+    
+    task.spawn(function()
+        while Gui.Parent do
+            task.wait(1)
+            local team, color, icon = Teams:GetPlayerTeam(Player)
+            TeamLabel.Text = icon .. " " .. team:upper()
+            TeamLabel.TextColor3 = color
+        end
+    end)
+    
+    local CloseBtn = Instance.new("TextButton")
+    CloseBtn.Name = "CloseBtn"
+    CloseBtn.Parent = TitleBar
+    CloseBtn.Position = UDim2.new(1, -55, 0, 20)
+    CloseBtn.Size = UDim2.new(0, 45, 0, 45)
+    CloseBtn.BackgroundColor3 = Color3.fromRGB(255, 60, 60)
+    CloseBtn.BorderSizePixel = 0
+    CloseBtn.Font = Enum.Font.GothamBold
+    CloseBtn.Text = "×"
+    CloseBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+    CloseBtn.TextSize = 30
+    CloseBtn.AutoButtonColor = false
+    
+    local CloseBtnCorner = Instance.new("UICorner")
+    CloseBtnCorner.CornerRadius = UDim.new(0, 12)
+    CloseBtnCorner.Parent = CloseBtn
+    
+    CloseBtn.MouseButton1Click:Connect(function()
+        Gui:Destroy()
+    end)
+    
+    local MinimizeBtn = Instance.new("TextButton")
+    MinimizeBtn.Name = "MinimizeBtn"
+    MinimizeBtn.Parent = TitleBar
+    MinimizeBtn.Position = UDim2.new(1, -105, 0, 20)
+    MinimizeBtn.Size = UDim2.new(0, 45, 0, 45)
+    MinimizeBtn.BackgroundColor3 = Color3.fromRGB(255, 180, 50)
+    MinimizeBtn.BorderSizePixel = 0
+    MinimizeBtn.Font = Enum.Font.GothamBold
+    MinimizeBtn.Text = "−"
+    MinimizeBtn.TextColor3 = Color3.fromRGB(0, 0, 0)
+    MinimizeBtn.TextSize = 30
+    MinimizeBtn.AutoButtonColor = false
+    
+    local MinBtnCorner = Instance.new("UICorner")
+    MinBtnCorner.CornerRadius = UDim.new(0, 12)
+    MinBtnCorner.Parent = MinimizeBtn
+    
+    local minimized = false
+    MinimizeBtn.MouseButton1Click:Connect(function()
+        minimized = not minimized
+        TweenService:Create(Main, TweenInfo.new(0.4, Enum.EasingStyle.Quad), {
+            Size = minimized and UDim2.new(0, 600, 0, 90) or UDim2.new(0, 600, 0, 700)
+        }):Play()
+        MinimizeBtn.Text = minimized and "+" or "−"
+    end)
+    
+    local TabsContainer = Instance.new("Frame")
+    TabsContainer.Name = "TabsContainer"
+    TabsContainer.Parent = Main
+    TabsContainer.Position = UDim2.new(0, 15, 0, 105)
+    TabsContainer.Size = UDim2.new(1, -30, 0, 45)
+    TabsContainer.BackgroundTransparency = 1
+    
+    local TabsList = Instance.new("UIListLayout")
+    TabsList.Parent = TabsContainer
+    TabsList.FillDirection = Enum.FillDirection.Horizontal
+    TabsList.Padding = UDim.new(0, 8)
+    
+    local ContentContainer = Instance.new("Frame")
+    ContentContainer.Name = "ContentContainer"
+    ContentContainer.Parent = Main
+    ContentContainer.Position = UDim2.new(0, 15, 0, 160)
+    ContentContainer.Size = UDim2.new(1, -30, 1, -175)
+    ContentContainer.BackgroundTransparency = 1
+    
+    local CurrentContent = Instance.new("ScrollingFrame")
+    CurrentContent.Name = "CurrentContent"
+    CurrentContent.Parent = ContentContainer
+    CurrentContent.Size = UDim2.new(1, 0, 1, 0)
+    CurrentContent.BackgroundTransparency = 1
+    CurrentContent.BorderSizePixel = 0
+    CurrentContent.ScrollBarThickness = 8
+    CurrentContent.ScrollBarImageColor3 = Color3.fromRGB(100, 180, 255)
+    CurrentContent.ScrollBarImageTransparency = 0.3
+    CurrentContent.CanvasSize = UDim2.new(0, 0, 0, 0)
+    CurrentContent.AutomaticCanvasSize = Enum.AutomaticSize.Y
+    
+    local ContentLayout = Instance.new("UIListLayout")
+    ContentLayout.Parent = CurrentContent
+    ContentLayout.Padding = UDim.new(0, 12)
+    
+    return {
+        Gui = Gui,
+        Main = Main,
+        TabsContainer = TabsContainer,
+        CurrentContent = CurrentContent
+    }
+end
+
+function GUI:CreateTab(parent, name, icon)
+    local Tab = Instance.new("TextButton")
+    Tab.Name = name
+    Tab.Parent = parent
+    Tab.Size = UDim2.new(0, 135, 0, 40)
+    Tab.BackgroundColor3 = Color3.fromRGB(35, 35, 45)
+    Tab.BorderSizePixel = 0
+    Tab.Font = Enum.Font.GothamBold
+    Tab.Text = icon .. " " .. name
+    Tab.TextColor3 = Color3.fromRGB(180, 180, 190)
+    Tab.TextSize = 12
+    Tab.AutoButtonColor = false
+    
+    local TabCorner = Instance.new("UICorner")
+    TabCorner.CornerRadius = UDim.new(0, 10)
+    TabCorner.Parent = Tab
+    
+    return Tab
+end
+
+function GUI:SetActiveTab(tab, allTabs)
+    for _, t in ipairs(allTabs) do
+        t:SetAttribute("Active", false)
+        TweenService:Create(t, TweenInfo.new(0.2), {
+            BackgroundColor3 = Color3.fromRGB(35, 35, 45),
+            TextColor3 = Color3.fromRGB(180, 180, 190)
+        }):Play()
+    end
+    
+    tab:SetAttribute("Active", true)
+    TweenService:Create(tab, TweenInfo.new(0.2), {
+        BackgroundColor3 = Color3.fromRGB(100, 180, 255),
+        TextColor3 = Color3.fromRGB(255, 255, 255)
+    }):Play()
+end
+
+function GUI:CreateToggle(parent, text, default, callback)
+    local Toggle = Instance.new("Frame")
+    Toggle.Name = text
+    Toggle.Parent = parent
+    Toggle.Size = UDim2.new(1, 0, 0, 60)
+    Toggle.BackgroundColor3 = Color3.fromRGB(30, 30, 38)
+    Toggle.BorderSizePixel = 0
+    
+    local ToggleCorner = Instance.new("UICorner")
+    ToggleCorner.CornerRadius = UDim.new(0, 12)
+    ToggleCorner.Parent = Toggle
+    
+    local Label = Instance.new("TextLabel")
+    Label.Parent = Toggle
+    Label.Position = UDim2.new(0, 20, 0, 0)
+    Label.Size = UDim2.new(0.65, 0, 1, 0)
+    Label.BackgroundTransparency = 1
+    Label.Font = Enum.Font.GothamBold
+    Label.Text = text
+    Label.TextColor3 = Color3.fromRGB(245, 245, 250)
+    Label.TextSize = 14
+    Label.TextXAlignment = Enum.TextXAlignment.Left
+    
+    local Button = Instance.new("TextButton")
+    Button.Parent = Toggle
+    Button.Position = UDim2.new(1, -80, 0.5, -18)
+    Button.Size = UDim2.new(0, 65, 0, 36)
+    Button.BackgroundColor3 = default and Color3.fromRGB(60, 200, 120) or Color3.fromRGB(60, 60, 75)
+    Button.BorderSizePixel = 0
+    Button.Text = ""
+    Button.AutoButtonColor = false
+    
+    local ButtonCorner = Instance.new("UICorner")
+    ButtonCorner.CornerRadius = UDim.new(1, 0)
+    ButtonCorner.Parent = Button
+    
+    local Circle = Instance.new("Frame")
+    Circle.Parent = Button
+    Circle.Position = default and UDim2.new(1, -32, 0, 4) or UDim2.new(0, 4, 0, 4)
+    Circle.Size = UDim2.new(0, 28, 0, 28)
+    Circle.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+    Circle.BorderSizePixel = 0
+    
+    local CircleCorner = Instance.new("UICorner")
+    CircleCorner.CornerRadius = UDim.new(1, 0)
+    CircleCorner.Parent = Circle
+    
+    local enabled = default
+    
+    Button.MouseButton1Click:Connect(function()
+        enabled = not enabled
+        
+        TweenService:Create(Button, TweenInfo.new(0.3, Enum.EasingStyle.Quad), {
+            BackgroundColor3 = enabled and Color3.fromRGB(60, 200, 120) or Color3.fromRGB(60, 60, 75)
+        }):Play()
+        
+        TweenService:Create(Circle, TweenInfo.new(0.3, Enum.EasingStyle.Quad), {
+            Position = enabled and UDim2.new(1, -32, 0, 4) or UDim2.new(0, 4, 0, 4)
+        }):Play()
+        
+        callback(enabled)
+    end)
+    
+    return Toggle
+end
+
+function GUI:CreateSlider(parent, text, min, max, default, callback, suffix)
+    suffix = suffix or ""
+    
+    local Slider = Instance.new("Frame")
+    Slider.Name = text
+    Slider.Parent = parent
+    Slider.Size = UDim2.new(1, 0, 0, 80)
+    Slider.BackgroundColor3 = Color3.fromRGB(30, 30, 38)
+    Slider.BorderSizePixel = 0
+    
+    local SliderCorner = Instance.new("UICorner")
+    SliderCorner.CornerRadius = UDim.new(0, 12)
+    SliderCorner.Parent = Slider
+    
+    local Label = Instance.new("TextLabel")
+    Label.Parent = Slider
+    Label.Position = UDim2.new(0, 20, 0, 12)
+    Label.Size = UDim2.new(0.6, 0, 0, 20)
+    Label.BackgroundTransparency = 1
+    Label.Font = Enum.Font.GothamBold
+    Label.Text = text
+    Label.TextColor3 = Color3.fromRGB(245, 245, 250)
+    Label.TextSize = 13
+    Label.TextXAlignment = Enum.TextXAlignment.Left
+    
+    local Value = Instance.new("TextLabel")
+    Value.Parent = Slider
+    Value.Position = UDim2.new(0.6, 0, 0, 12)
+    Value.Size = UDim2.new(0.4, -20, 0, 20)
+    Value.BackgroundTransparency = 1
+    Value.Font = Enum.Font.GothamBold
+    Value.Text = tostring(default) .. suffix
+    Value.TextColor3 = Color3.fromRGB(100, 180, 255)
+    Value.TextSize = 13
+    Value.TextXAlignment = Enum.TextXAlignment.Right
+    
+    local Track = Instance.new("Frame")
+    Track.Parent = Slider
+    Track.Position = UDim2.new(0, 20, 0, 50)
+    Track.Size = UDim2.new(1, -40, 0, 20)
+    Track.BackgroundColor3 = Color3.fromRGB(45, 45, 55)
+    Track.BorderSizePixel = 0
+    
+    local TrackCorner = Instance.new("UICorner")
+    TrackCorner.CornerRadius = UDim.new(1, 0)
+    TrackCorner.Parent = Track
+    
+    local Fill = Instance.new("Frame")
+    Fill.Parent = Track
+    Fill.Size = UDim2.new((default - min) / (max - min), 0, 1, 0)
+    Fill.BackgroundColor3 = Color3.fromRGB(100, 180, 255)
+    Fill.BorderSizePixel = 0
+    
+    local FillCorner = Instance.new("UICorner")
+    FillCorner.CornerRadius = UDim.new(1, 0)
+    FillCorner.Parent = Fill
+    
+    local Button = Instance.new("TextButton")
+    Button.Parent = Track
+    Button.Size = UDim2.new(1, 0, 1, 0)
+    Button.BackgroundTransparency = 1
+    Button.Text = ""
+    
+    local dragging = false
+    
+    Button.MouseButton1Down:Connect(function()
+        dragging = true
+    end)
+    
+    UserInputService.InputEnded:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 then
+            dragging = false
+        end
+    end)
+    
+    UserInputService.InputChanged:Connect(function(input)
+        if dragging and input.UserInputType == Enum.UserInputType.MouseMovement then
+            local mousePos = UserInputService:GetMouseLocation().X
+            local trackPos = Track.AbsolutePosition.X
+            local trackSize = Track.AbsoluteSize.X
+            
+            local relative = math.clamp(mousePos - trackPos, 0, trackSize)
+            local percent = relative / trackSize
+            
+            local value = math.floor(min + (max - min) * percent)
+            
+            Fill.Size = UDim2.new(percent, 0, 1, 0)
+            Value.Text = tostring(value) .. suffix
+            
+            callback(value)
+        end
+    end)
+    
+    return Slider
+end
+
+function GUI:CreateSection(parent, text, icon)
+    local Section = Instance.new("Frame")
+    Section.Name = "Section_" .. text
+    Section.Parent = parent
+    Section.Size = UDim2.new(1, 0, 0, 45)
+    Section.BackgroundColor3 = Color3.fromRGB(100, 180, 255)
+    Section.BackgroundTransparency = 0.85
+    Section.BorderSizePixel = 0
+    
+    local SectionCorner = Instance.new("UICorner")
+    SectionCorner.CornerRadius = UDim.new(0, 12)
+    SectionCorner.Parent = Section
+    
+    local Label = Instance.new("TextLabel")
+    Label.Parent = Section
+    Label.Size = UDim2.new(1, -20, 1, 0)
+    Label.Position = UDim2.new(0, 18, 0, 0)
+    Label.BackgroundTransparency = 1
+    Label.Font = Enum.Font.GothamBold
+    Label.Text = (icon or "▪") .. "  " .. text
+    Label.TextColor3 = Color3.fromRGB(100, 180, 255)
+    Label.TextSize = 16
+    Label.TextXAlignment = Enum.TextXAlignment.Left
+    
+    return Section
+end
+
+-- ═══════════════════════════════════════════════════════════
+--                    INICIALIZACIÓN
+-- ═══════════════════════════════════════════════════════════
+
+UpdateCharacter()
+Player.CharacterAdded:Connect(UpdateCharacter)
+
+local MainGUI = GUI:Create()
+
+-- Tabs
+local tabs = {
+    Combat = GUI:CreateTab(MainGUI.TabsContainer, "Combat", "⚔️"),
+    Visual = GUI:CreateTab(MainGUI.TabsContainer, "Visual", "👁️"),
+    Movement = GUI:CreateTab(MainGUI.TabsContainer, "Movement", "✈️")
+}
+
+local tabContents = {}
+
+for name, tab in pairs(tabs) do
+    local content = Instance.new("ScrollingFrame")
+    content.Name = name .. "Content"
+    content.Parent = MainGUI.CurrentContent.Parent
+    content.Size = UDim2.new(1, 0, 1, 0)
+    content.BackgroundTransparency = 1
+    content.BorderSizePixel = 0
+    content.ScrollBarThickness = 8
+    content.ScrollBarImageColor3 = Color3.fromRGB(100, 180, 255)
+    content.ScrollBarImageTransparency = 0.3
+    content.CanvasSize = UDim2.new(0, 0, 0, 0)
+    content.AutomaticCanvasSize = Enum.AutomaticSize.Y
+    content.Visible = false
+    
+    local layout = Instance.new("UIListLayout")
+    layout.Parent = content
+    layout.Padding = UDim.new(0, 12)
+    
+    tabContents[name] = content
+end
+
+local function SwitchTab(tabName)
+    for name, content in pairs(tabContents) do
+        content.Visible = (name == tabName)
+    end
+end
+
+for name, tab in pairs(tabs) do
+    tab.MouseButton1Click:Connect(function()
+        GUI:SetActiveTab(tab, {tabs.Combat, tabs.Visual, tabs.Movement})
+        SwitchTab(name)
+    end)
+end
+
+-- TAB COMBAT
+GUI:CreateSection(tabContents.Combat, "AUTO-ARREST", "🚔")
+
+GUI:CreateToggle(tabContents.Combat, "Auto-Arrest (Auto-Equip Esposas)", false, function(state)
+    if state then
+        AutoArrest:Start()
+    else
+        AutoArrest:Stop()
+    end
+end)
+
+GUI:CreateToggle(tabContents.Combat, "Priorizar Prisioneros", true, function(state)
+    Config.AutoArrest.PrioritizePrisoners = state
+end)
+
+GUI:CreateSlider(tabContents.Combat, "Distancia Arresto", 8, 20, 12, function(value)
+    Config.AutoArrest.ArrestDistance = value
+end, "m")
+
+GUI:CreateSlider(tabContents.Combat, "Velocidad Teleport", 10, 30, 15, function(value)
+    Config.AutoArrest.TeleportSpeed = value / 100
+end, "%")
+
+GUI:CreateSection(tabContents.Combat, "AIMBOT", "🎯")
+
+GUI:CreateToggle(tabContents.Combat, "Aimbot", false, function(state)
+    Aimbot:Toggle(state)
+end)
+
+GUI:CreateToggle(tabContents.Combat, "Predicción", true, function(state)
+    Config.Aimbot.Prediction = state
+end)
+
+GUI:CreateSlider(tabContents.Combat, "FOV", 30, 200, 120, function(value)
+    Config.Aimbot.FOV = value
+end, "°")
+
+GUI:CreateSlider(tabContents.Combat, "Suavizado", 5, 50, 18, function(value)
+    Config.Aimbot.Smoothness = value / 100
+end, "%")
+
+-- TAB VISUAL
+GUI:CreateSection(tabContents.Visual, "ESP (VE A TODOS)", "👁️")
+
+GUI:CreateToggle(tabContents.Visual, "ESP Activado", false, function(state)
+    ESP:Toggle(state)
+end)
+
+GUI:CreateToggle(tabContents.Visual, "Nombres", true, function(state)
+    Config.ESP.ShowNames = state
+end)
+
+GUI:CreateToggle(tabContents.Visual, "Salud", true, function(state)
+    Config.ESP.ShowHealth = state
+end)
+
+GUI:CreateToggle(tabContents.Visual, "Distancia", true, function(state)
+    Config.ESP.ShowDistance = state
+end)
+
+GUI:CreateToggle(tabContents.Visual, "Cajas", true, function(state)
+    Config.ESP.ShowBoxes = state
+end)
+
+GUI:CreateToggle(tabContents.Visual, "Rainbow", false, function(state)
+    Config.ESP.UseRainbow = state
+end)
+
+GUI:CreateSlider(tabContents.Visual, "Distancia Máxima", 100, 2000, 500, function(value)
+    Config.ESP.MaxDistance = value
+end, "m")
+
+-- TAB MOVEMENT
+GUI:CreateSection(tabContents.Movement, "FLY SIN LÍMITE", "✈️")
+
+GUI:CreateToggle(tabContents.Movement, "Fly Mode", false, function(state)
+    Config.Fly.Enabled = state
+    if state then
+        Fly:Start()
+    else
+        Fly:Stop()
+    end
+end)
+
+GUI:CreateSlider(tabContents.Movement, "Velocidad", 50, 500, 150, function(value)
+    Config.Fly.Speed = value
+end)
+
+GUI:CreateSection(tabContents.Movement, "MODIFICADORES", "🏃")
+
+GUI:CreateToggle(tabContents.Movement, "Salto Infinito", false, function(state)
+    Config.Misc.InfiniteJump = state
+end)
+
+UserInputService.JumpRequest:Connect(function()
+    if Config.Misc.InfiniteJump and Humanoid and Humanoid.Health > 0 then
+        Humanoid:ChangeState(Enum.HumanoidStateType.Jumping)
+    end
+end)
+
+GUI:CreateToggle(tabContents.Movement, "WalkSpeed", false, function(state)
+    Config.Misc.WalkSpeed = state
+    if state then
+        StartWalkSpeedLoop()
+        UpdateWalkSpeed()
+    else
+        if WalkSpeedLoop then
+            WalkSpeedLoop:Disconnect()
+            WalkSpeedLoop = nil
+        end
+        if Humanoid then
+            Humanoid.WalkSpeed = 16
+        end
+    end
+end)
+
+GUI:CreateSlider(tabContents.Movement, "Velocidad Caminar", 16, 100, 35, function(value)
+    Config.Misc.WalkSpeedValue = value
+    UpdateWalkSpeed()
+end)
+
+GUI:CreateToggle(tabContents.Movement, "JumpPower", false, function(state)
+    Config.Misc.JumpPower = state
+    if state then
+        StartJumpPowerLoop()
+        UpdateJumpPower()
+    else
+        if JumpPowerLoop then
+            JumpPowerLoop:Disconnect()
+            JumpPowerLoop = nil
+        end
+        if Humanoid then
+            Humanoid.JumpPower = 50
+        end
+    end
+end)
+
+GUI:CreateSlider(tabContents.Movement, "Poder Salto", 50, 200, 80, function(value)
+    Config.Misc.JumpPowerValue = value
+    UpdateJumpPower()
+end)
+
+-- Activar primer tab
+GUI:SetActiveTab(tabs.Combat, {tabs.Combat, tabs.Visual, tabs.Movement})
+SwitchTab("Combat")
+
+-- Animación entrada
+MainGUI.Main.Size = UDim2.new(0, 0, 0, 0)
+TweenService:Create(MainGUI.Main, TweenInfo.new(0.5, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {
+    Size = UDim2.new(0, 600, 0, 700)
+}):Play()
+
+-- Conectar ESP a nuevos jugadores
+Players.PlayerAdded:Connect(function(player)
+    if Config.ESP.Enabled then
+        task.wait(1)
+        ESP:AddPlayer(player)
+    end
+end)
+
+Players.PlayerRemoving:Connect(function(player)
+    ESP:RemovePlayer(player)
+end)
+
+task.wait(0.5)
+Utilities:Notify("✅ CARGADO", "Jailbreak Pro V4.1 Fixed", 5)
+
+print("════════════════════════════════════════════════════════════")
+print("  🚓 JAILBREAK ULTIMATE PRO V4.1 - FIXED")
+print("  ✓ ESP Mejorado - Ve a TODOS")
+print("  ✓ Auto-Arrest FUNCIONANDO con Auto-Equip")
+print("  ✓ Aimbot Corregido")
+print("  ✓ WalkSpeed/JumpPower Arreglados")
+print("  ✓ Fly Sin Límite de Velocidad")
+print("════════════════════════════════════════════════════════════")
